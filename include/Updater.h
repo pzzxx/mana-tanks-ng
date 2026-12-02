@@ -22,4 +22,5 @@ namespace Updater
 	[[nodiscard]] bool  SkeeAvailable();
 	[[nodiscard]] float LastPct();
 	[[nodiscard]] float LastInterval();
+	[[nodiscard]] float LastCostMs();
 }

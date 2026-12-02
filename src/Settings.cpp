@@ -9,6 +9,7 @@ namespace Settings
 	int                     power = 1;
 	float                   updateInterval = 0.25f;
 	float                   maintInterval = 5.0f;
+	float                   updateThreshold = 0.0015f;
 	bool                    linkPool = true;
 	int                     poolMax = 1000;
 	bool                    morphsEnabled = true;
@@ -36,6 +37,11 @@ namespace Settings
 			return std::round(static_cast<double>(v) * 100.0) / 100.0;
 		}
 
+		double Round4(float v)
+		{
+			return std::round(static_cast<double>(v) * 10000.0) / 10000.0;
+		}
+
 		// Caller must hold `lock`.
 		void SaveUnlocked()
 		{
@@ -44,6 +50,7 @@ namespace Settings
 			j["power"] = power;
 			j["updateInterval"] = Round2(updateInterval);
 			j["maintInterval"] = Round2(maintInterval);
+			j["updateThreshold"] = Round4(updateThreshold);
 			j["linkPool"] = linkPool;
 			j["poolMax"] = poolMax;
 			j["morphList"] = morphList;
@@ -84,6 +91,7 @@ namespace Settings
 				power = j.value("power", power);
 				updateInterval = j.value("updateInterval", updateInterval);
 				maintInterval = j.value("maintInterval", maintInterval);
+				updateThreshold = j.value("updateThreshold", updateThreshold);
 				linkPool = j.value("linkPool", linkPool);
 				poolMax = j.value("poolMax", poolMax);
 				morphList = j.value("morphList", morphList);
@@ -160,6 +168,7 @@ namespace Settings
 		snap.power = PowerToActorValue(power);
 		snap.updateInterval = updateInterval;
 		snap.maintInterval = maintInterval;
+		snap.updateThreshold = updateThreshold;
 		snap.linkPool = linkPool;
 		snap.poolMax = static_cast<float>(poolMax);
 		snap.morphsEnabled = morphsEnabled;

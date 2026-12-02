@@ -14,6 +14,7 @@ namespace Settings
 		RE::ActorValue          power = RE::ActorValue::kMagicka;
 		float                   updateInterval = 0.25f;
 		float                   maintInterval = 5.0f;
+		float                   updateThreshold = 0.0015f;
 		bool                    linkPool = true;
 		float                   poolMax = 1000.0f;
 		bool                    morphsEnabled = true;
@@ -27,6 +28,7 @@ namespace Settings
 	extern int                    power;  // 1 = Magicka, 2 = Health, 3 = Stamina
 	extern float                  updateInterval;
 	extern float                  maintInterval;
+	extern float                  updateThreshold;  // smallest morph change worth a rebuild
 	extern bool                   linkPool;
 	extern int                    poolMax;
 	extern bool                   morphsEnabled;
