@@ -6,6 +6,7 @@ namespace Settings
 {
 	std::mutex              lock;
 	bool                    enabled = true;
+	bool                    dynamicMorphing = true;
 	int                     power = 1;
 	float                   updateInterval = 0.25f;
 	float                   maintInterval = 5.0f;
@@ -46,6 +47,7 @@ namespace Settings
 		{
 			nlohmann::json j;
 			j["enabled"] = enabled;
+			j["dynamicMorphing"] = dynamicMorphing;
 			j["power"] = power;
 			j["updateInterval"] = Round2(updateInterval);
 			j["maintInterval"] = Round2(maintInterval);
@@ -86,6 +88,7 @@ namespace Settings
 				const auto    j = nlohmann::json::parse(file);
 
 				enabled = j.value("enabled", enabled);
+				dynamicMorphing = j.value("dynamicMorphing", dynamicMorphing);
 				power = j.value("power", power);
 				updateInterval = j.value("updateInterval", updateInterval);
 				maintInterval = j.value("maintInterval", maintInterval);
@@ -162,6 +165,7 @@ namespace Settings
 		std::lock_guard guard(lock);
 		Snapshot        snap;
 		snap.enabled = enabled;
+		snap.dynamicMorphing = dynamicMorphing;
 		snap.power = PowerToActorValue(power);
 		snap.updateInterval = updateInterval;
 		snap.maintInterval = maintInterval;

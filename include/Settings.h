@@ -11,6 +11,7 @@ namespace Settings
 	struct Snapshot
 	{
 		bool                    enabled = true;
+		bool                    dynamicMorphing = true;
 		RE::ActorValue          power = RE::ActorValue::kMagicka;
 		float                   updateInterval = 0.25f;
 		float                   maintInterval = 5.0f;
@@ -24,6 +25,7 @@ namespace Settings
 
 	extern std::mutex             lock;
 	extern bool                   enabled;
+	extern bool                   dynamicMorphing;
 	extern int                    power;  // 1 = Magicka, 2 = Health, 3 = Stamina
 	extern float                  updateInterval;
 	extern float                  maintInterval;

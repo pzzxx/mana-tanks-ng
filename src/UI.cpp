@@ -208,6 +208,13 @@ namespace UI
 			Separator();
 		}
 
+		if (RowCheckbox("Dynamic Morphing",
+		                "When enabled, morphs scale up and down with the current attribute value. "
+		                "When disabled, they only change when the attribute's maximum value changes.",
+		                &Settings::dynamicMorphing, "##dynamicMorphing")) {
+			Settings::MarkDirty();
+		}
+
 		const bool wasEnabled = Settings::enabled;
 		if (RowCheckbox("Enabled", "Master switch. Turning this off removes all Mana Tanks NG morphs.",
 		                &Settings::enabled, "##enabled")) {
@@ -227,6 +234,9 @@ namespace UI
 
 		Spacing();
 		SeparatorText("Timing");
+		if (!Settings::dynamicMorphing) {
+			BeginDisabled();
+		}
 		RowLabel("Update interval", "How often morphs update while the bar is not full. Smaller = smoother.");
 		if (SliderFloat("##updateInterval", &Settings::updateInterval, 0.01f, 1.0f, "%.2f s")) {
 			Settings::MarkDirty();
@@ -237,7 +247,12 @@ namespace UI
 		if (SliderFloat("##updateThreshold", &Settings::updateThreshold, 0.001f, 0.1f, "%.4f")) {
 			Settings::MarkDirty();
 		}
-		RowLabel("Maintenance interval", "How often morphs refresh while the bar is full.");
+		if (!Settings::dynamicMorphing) {
+			EndDisabled();
+		}
+		RowLabel("Maintenance interval",
+		         "How often morphs refresh while the bar is full. When Dynamic Morphing is off, "
+		         "this is how often the attribute maximum is checked.");
 		if (SliderFloat("##maintInterval", &Settings::maintInterval, 0.5f, 30.0f, "%.1f s")) {
 			Settings::MarkDirty();
 		}

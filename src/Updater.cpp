@@ -127,15 +127,18 @@ namespace Updater
 			if (snap.linkPool && max < snap.poolMax) {
 				poolScale = max / snap.poolMax;
 			}
-			const float value = pct * snap.morphMultiplier * poolScale;
+			const float attributeScale = snap.dynamicMorphing ? pct : 1.0f;
+			const float value = attributeScale * snap.morphMultiplier * poolScale;
 
 			const auto now = std::chrono::steady_clock::now();
-			const bool resync = now - g_lastResync >= kResyncInterval;
+			const bool resync = snap.dynamicMorphing && now - g_lastResync >= kResyncInterval;
 			if (resync) {
 				g_lastResync = now;
 			}
-			if (!resync && g_appliedValid && SameMorphs(g_appliedMorphs, snap.morphs) &&
-			    std::abs(value - g_appliedValue) <= snap.updateThreshold) {
+			const bool unchanged = snap.dynamicMorphing
+			    ? std::abs(value - g_appliedValue) <= snap.updateThreshold
+			    : value == g_appliedValue;
+			if (!resync && g_appliedValid && SameMorphs(g_appliedMorphs, snap.morphs) && unchanged) {
 				return;
 			}
 
@@ -249,7 +252,7 @@ namespace Updater
 		const float pct = cur / max;
 		g_lastPct.store(pct);
 
-		float interval = pct >= 1.0f ? g_snap.maintInterval : g_snap.updateInterval;
+		float interval = g_snap.dynamicMorphing && pct < 1.0f ? g_snap.updateInterval : g_snap.maintInterval;
 		if (g_applyCostMs.load() > 0.0f) {
 			// Adaptive floor: rebuilds may take at most kRebuildBudgetShare
 			// of the main thread, so the minimum spacing is cost/share —
