@@ -18,8 +18,7 @@ namespace Settings
 		bool                    linkPool = true;
 		float                   poolMax = 1000.0f;
 		bool                    morphsEnabled = true;
-		float                   morphMin = 0.0f;
-		float                   morphMax = 1.0f;
+		float                   morphMultiplier = 1.0f;
 		std::vector<MorphEntry> morphs;
 	};
 
@@ -32,8 +31,7 @@ namespace Settings
 	extern bool                   linkPool;
 	extern int                    poolMax;
 	extern bool                   morphsEnabled;
-	extern float                  morphMin;
-	extern float                  morphMax;
+	extern float                  morphMultiplier;
 	extern std::vector<MorphEntry> morphs;
 	extern std::vector<MorphEntry> defaultMorphs;
 	extern std::string              morphList;  // selected MorphJsons stem; empty = manual entry

@@ -13,8 +13,7 @@ namespace Settings
 	bool                    linkPool = true;
 	int                     poolMax = 1000;
 	bool                    morphsEnabled = true;
-	float                   morphMin = 0.0f;
-	float                   morphMax = 1.0f;
+	float                   morphMultiplier = 1.0f;
 	std::vector<MorphEntry> morphs;
 	std::vector<MorphEntry> defaultMorphs;
 	std::string              morphList;
@@ -57,8 +56,7 @@ namespace Settings
 
 			auto& ms = j["morphSizes"];
 			ms["enabled"] = morphsEnabled;
-			ms["min"] = Round2(morphMin);
-			ms["max"] = Round2(morphMax);
+			ms["multiplier"] = Round2(morphMultiplier);
 			ms["morphs"] = nlohmann::json::array();
 			for (const auto& m : morphs) {
 				ms["morphs"].push_back({ { "name", m.name }, { "size", Round2(m.size) } });
@@ -108,8 +106,7 @@ namespace Settings
 				if (j.contains("morphSizes") && j["morphSizes"].is_object()) {
 					const auto& ms = j["morphSizes"];
 					morphsEnabled = ms.value("enabled", morphsEnabled);
-					morphMin = ms.value("min", morphMin);
-					morphMax = ms.value("max", morphMax);
+					morphMultiplier = ms.value("multiplier", morphMultiplier);
 					if (ms.contains("morphs") && ms["morphs"].is_array()) {
 						morphs.clear();
 						for (const auto& m : ms["morphs"]) {
@@ -172,8 +169,7 @@ namespace Settings
 		snap.linkPool = linkPool;
 		snap.poolMax = static_cast<float>(poolMax);
 		snap.morphsEnabled = morphsEnabled;
-		snap.morphMin = morphMin;
-		snap.morphMax = morphMax;
+		snap.morphMultiplier = morphMultiplier;
 		snap.morphs = morphs;
 		return snap;
 	}
