@@ -127,7 +127,7 @@ namespace Updater
 			if (snap.linkPool && max < snap.poolMax) {
 				poolScale = max / snap.poolMax;
 			}
-			const float value = pct * std::abs(snap.morphMax - snap.morphMin) * poolScale + snap.morphMin;
+			const float value = pct * snap.morphMultiplier * poolScale;
 
 			const auto now = std::chrono::steady_clock::now();
 			const bool resync = now - g_lastResync >= kResyncInterval;

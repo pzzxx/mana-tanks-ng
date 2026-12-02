@@ -274,12 +274,11 @@ namespace UI
 		if (!Settings::morphsEnabled) {
 			BeginDisabled();
 		}
-		RowLabel("Min", "Morph value when the bar is empty.");
-		if (SliderFloat("##min", &Settings::morphMin, -6.0f, 6.0f, "%.1f")) {
-			Settings::MarkDirty();
-		}
-		RowLabel("Max", "Morph value when the bar is full.");
-		if (SliderFloat("##max", &Settings::morphMax, -6.0f, 6.0f, "%.1f")) {
+		RowLabel("Morph Multiplier",
+		         "Scales the morph value applied as the bar fills. At 1.0, a full bar applies each "
+		         "morph at its configured Value; 0.0 disables scaling. Each morph row's Value further "
+		         "scales the result and can be negative to invert that morph.");
+		if (SliderFloat("##morphMultiplier", &Settings::morphMultiplier, 0.0f, 6.0f, "%.2f")) {
 			Settings::MarkDirty();
 		}
 		if (!Settings::morphsEnabled) {
