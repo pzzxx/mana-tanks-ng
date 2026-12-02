@@ -9,12 +9,10 @@ namespace Updater
 	{
 		constexpr const char* MORPH_KEY = "ManaTanks.Scale";
 
-		// Skip morph applications while the computed value stays within this
-		// distance of the last applied one — skee's rebuild cost is the
-		// body's, not ours, so redundant applies are what tax the CPU. The
-		// resync interval bounds how long an external morph reset (RaceMenu
-		// rebuild, cell change) can go unnoticed.
-		constexpr float kValueEpsilon   = 0.02f;
+		// The resync interval bounds how long an external morph reset
+		// (RaceMenu rebuild, cell change) can go unnoticed. The change
+		// threshold that gates redundant applies is user-configurable
+		// (Settings::updateThreshold).
 		constexpr auto  kResyncInterval = std::chrono::seconds(5);
 
 		// skee64's ApplyBodyMorphs deep-copies every skin partition of every
@@ -54,8 +52,13 @@ namespace Updater
 		std::vector<Settings::MorphEntry>       g_appliedMorphs;
 
 		// EMA of the last apply's wall-time in ms; 0 until the first apply
-		// is measured, so the adaptive floor starts out inert.
-		float                                   g_applyCostMs = 0.0f;
+		// is measured, so the adaptive floor starts out inert. Atomic so the
+		// UI thread can show it.
+		std::atomic<float>                      g_applyCostMs{ 0.0f };
+
+		// Set while an apply task is queued or running, so a backed-up task
+		// queue can't pile up duplicate applies.
+		std::atomic<bool>                       g_applyPending{ false };
 
 		bool SameMorphs(const std::vector<Settings::MorphEntry>& a,
 		                const std::vector<Settings::MorphEntry>& b)
@@ -84,6 +87,88 @@ namespace Updater
 				}
 			}
 			return g_morph != nullptr;
+		}
+
+		// Runs on the main thread via the SKSE task queue. The player update
+		// hook fires on a worker thread, where walking the actor's scene graph
+		// races the main/render threads and skee defers the GPU partition
+		// uploads back into the task queue unmeasured. Applied here instead,
+		// the uploads run inline and the measured cost covers the whole
+		// rebuild. All applied-state bookkeeping is confined to this thread,
+		// so it needs no synchronization.
+		void ApplyMorphsTask()
+		{
+			struct ClearPending
+			{
+				~ClearPending() { g_applyPending.store(false); }
+			} clearPending;
+
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !player->Is3DLoaded() || !AcquireMorph()) {
+				return;
+			}
+
+			const auto snap = Settings::GetSnapshot();
+			if (!snap.enabled || !snap.morphsEnabled || snap.morphs.empty()) {
+				return;
+			}
+
+			auto* avo = player->AsActorValueOwner();
+			const float max = player->GetActorValueMax(snap.power);
+			const float cur = avo->GetActorValue(snap.power);
+			if (!(max > 0.0f)) {
+				return;
+			}
+			const float pct = cur / max;
+
+			// "Limit by attribute": scale diffs by maxPool/poolMax when the
+			// buffed maximum is below the configured Attribute Limit.
+			float poolScale = 1.0f;
+			if (snap.linkPool && max < snap.poolMax) {
+				poolScale = max / snap.poolMax;
+			}
+			const float value = pct * std::abs(snap.morphMax - snap.morphMin) * poolScale + snap.morphMin;
+
+			const auto now = std::chrono::steady_clock::now();
+			const bool resync = now - g_lastResync >= kResyncInterval;
+			if (resync) {
+				g_lastResync = now;
+			}
+			if (!resync && g_appliedValid && SameMorphs(g_appliedMorphs, snap.morphs) &&
+			    std::abs(value - g_appliedValue) <= snap.updateThreshold) {
+				return;
+			}
+
+			const auto applyStart = std::chrono::steady_clock::now();
+			for (const auto& morph : snap.morphs) {
+				if (morph.name.empty()) {
+					continue;
+				}
+				const float effective = value * morph.size;
+				if (std::abs(effective) < kMorphEpsilon) {
+					g_morph->ClearMorph(player, morph.name.c_str(), MORPH_KEY);
+				} else {
+					g_morph->SetMorph(player, morph.name.c_str(), MORPH_KEY, effective);
+				}
+			}
+			g_morph->ApplyBodyMorphs(player, true);
+			const float costMs = std::chrono::duration<float, std::milli>(
+			    std::chrono::steady_clock::now() - applyStart).count();
+			g_applyCostMs = g_applyCostMs == 0.0f ? costMs
+			                                   : g_applyCostMs * 0.6f + costMs * 0.4f;
+			g_appliedValid = true;
+			g_appliedValue = value;
+			g_appliedMorphs = snap.morphs;
+
+			const float logged = std::round(value * 10.0f) / 10.0f;
+			const bool  bigJump = std::abs(logged - g_loggedValue) >= 0.5f;
+			if (g_loggedValue != logged &&
+			    (bigJump || now - g_lastLog >= std::chrono::seconds(1))) {
+				g_lastLog = now;
+				g_loggedValue = logged;
+				logger::info("Apply morphs = {:.3f} (cur {:.1f} / max {:.1f}, poolScale {:.3f}, rebuild {:.3f} ms)",
+				             value, cur, max, poolScale, costMs);
+			}
 		}
 
 		REL::Relocation<void(RE::PlayerCharacter*, float)> s_playerUpdate;
@@ -144,32 +229,11 @@ namespace Updater
 			return;
 		}
 
-		// The interval gate uses the percentage from the previous apply;
-		// it lags a bar crossing 100% by at most one interval, which is
-		// immaterial at these rates. Actor-value reads and all skee64 work
-		// only happen once the gate opens.
-		float interval = g_lastPct.load() >= 1.0f ? g_snap.maintInterval : g_snap.updateInterval;
-		if (g_applyCostMs > 0.0f) {
-			// Adaptive floor: rebuilds may take at most kRebuildBudgetShare
-			// of the main thread, so the minimum spacing is cost/share —
-			// capped so morphs can never fall more than kMaxApplyInterval
-			// behind.
-			const float floorSec = (std::min)(g_applyCostMs / kRebuildBudgetShare,
-			                                  static_cast<float>(kMaxApplyInterval.count())) / 1000.0f;
-			interval = (std::max)(interval, floorSec);
-		}
-		g_lastInterval.store(interval);
-		if (now - g_lastRun < std::chrono::duration<float>(interval)) {
-			return;
-		}
-		g_lastRun = now;
-
-		if (!AcquireMorph()) {
-			g_lastPct.store(-1.0f);
-			return;
-		}
-
-		// ActorValueOwner sits at a different base offset per runtime
+		// Actor-value reads are cheap virtual calls — do them every frame so
+		// the interval selection below is always current. Gating them behind
+		// the apply interval meant a bar that filled and then drained again
+		// could freeze the morph for up to maintInterval before the next
+		// check. ActorValueOwner sits at a different base offset per runtime
 		// (0xB0 SE, 0xB8 AE) — a direct member call applies a compile-time
 		// this-adjustment that is wrong on one runtime. AsActorValueOwner()
 		// resolves the offset per runtime version.
@@ -185,59 +249,41 @@ namespace Updater
 		const float pct = cur / max;
 		g_lastPct.store(pct);
 
-		// "Limit by attribute": scale diffs by maxPool/poolMax when the
-		// buffed maximum is below the configured Attribute Limit.
-		float poolScale = 1.0f;
-		if (g_snap.linkPool && max < g_snap.poolMax) {
-			poolScale = max / g_snap.poolMax;
+		float interval = pct >= 1.0f ? g_snap.maintInterval : g_snap.updateInterval;
+		if (g_applyCostMs.load() > 0.0f) {
+			// Adaptive floor: rebuilds may take at most kRebuildBudgetShare
+			// of the main thread, so the minimum spacing is cost/share —
+			// capped so morphs can never fall more than kMaxApplyInterval
+			// behind.
+			const float floorSec = (std::min)(g_applyCostMs.load() / kRebuildBudgetShare,
+			                                  static_cast<float>(kMaxApplyInterval.count())) / 1000.0f;
+			interval = (std::max)(interval, floorSec);
+		}
+		g_lastInterval.store(interval);
+		if (now - g_lastRun < std::chrono::duration<float>(interval)) {
+			return;
 		}
 
-		if (g_snap.morphsEnabled && !g_snap.morphs.empty()) {
-			const float value = pct * std::abs(g_snap.morphMax - g_snap.morphMin) * poolScale + g_snap.morphMin;
-
-			const bool resync = now - g_lastResync >= kResyncInterval;
-			if (resync) {
-				g_lastResync = now;
-			}
-			if (resync || !g_appliedValid || !SameMorphs(g_appliedMorphs, g_snap.morphs) ||
-			    std::abs(value - g_appliedValue) > kValueEpsilon) {
-				// ApplyBodyMorphs runs the full skee rebuild synchronously on
-				// this thread — identical work to what UpdateModelWeight queues
-				// through the task interface (skee's deferUpdate parameter is
-				// dead code; the partition updates key off the calling
-				// thread), but inline so the cost is measurable here.
-				const auto applyStart = std::chrono::steady_clock::now();
-				for (const auto& morph : g_snap.morphs) {
-					if (morph.name.empty()) {
-						continue;
-					}
-					const float effective = value * morph.size;
-					if (std::abs(effective) < kMorphEpsilon) {
-						g_morph->ClearMorph(player, morph.name.c_str(), MORPH_KEY);
-					} else {
-						g_morph->SetMorph(player, morph.name.c_str(), MORPH_KEY, effective);
-					}
-				}
-				g_morph->ApplyBodyMorphs(player, true);
-				const float costMs = std::chrono::duration<float, std::milli>(
-				    std::chrono::steady_clock::now() - applyStart).count();
-				g_applyCostMs = g_applyCostMs == 0.0f ? costMs
-				                                   : g_applyCostMs * 0.6f + costMs * 0.4f;
-				g_appliedValid = true;
-				g_appliedValue = value;
-				g_appliedMorphs = g_snap.morphs;
-
-				const float logged = std::round(value * 10.0f) / 10.0f;
-				const bool  bigJump = std::abs(logged - g_loggedValue) >= 0.5f;
-				if (g_loggedValue != logged &&
-				    (bigJump || now - g_lastLog >= std::chrono::seconds(1))) {
-					g_lastLog = now;
-					g_loggedValue = logged;
-					logger::info("Apply morphs = {:.3f} (cur {:.1f} / max {:.1f}, poolScale {:.3f}, rebuild {:.1f} ms)",
-					             value, cur, max, poolScale, costMs);
-				}
-			}
+		if (!g_snap.morphsEnabled || g_snap.morphs.empty() || !AcquireMorph()) {
+			return;
 		}
+
+		// Hand the actual apply to a main-thread task — see ApplyMorphsTask.
+		// Change detection lives there too: posting the check at every
+		// interval is cheap, and the task early-outs without touching skee
+		// when the value hasn't moved past the update threshold. If a
+		// previous apply is still queued, skip this round without consuming
+		// the interval so it retries as soon as the queue drains.
+		if (g_applyPending.load()) {
+			return;
+		}
+		auto* tasks = SKSE::GetTaskInterface();
+		if (!tasks) {
+			return;
+		}
+		g_lastRun = now;
+		g_applyPending.store(true);
+		tasks->AddTask(ApplyMorphsTask);
 	}
 
 	void ClearAllMorphs()
@@ -280,4 +326,5 @@ namespace Updater
 	bool  SkeeAvailable() { return g_skeeOk.load(); }
 	float LastPct() { return g_lastPct.load(); }
 	float LastInterval() { return g_lastInterval.load(); }
+	float LastCostMs() { return g_applyCostMs.load(); }
 }

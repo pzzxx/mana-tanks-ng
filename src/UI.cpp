@@ -231,6 +231,12 @@ namespace UI
 		if (SliderFloat("##updateInterval", &Settings::updateInterval, 0.01f, 1.0f, "%.2f s")) {
 			Settings::MarkDirty();
 		}
+		RowLabel("Update threshold",
+		         "Smallest morph change worth a body rebuild. Lower = smoother motion but more "
+		         "frequent rebuilds; the rebuild-cost budget still caps CPU usage.");
+		if (SliderFloat("##updateThreshold", &Settings::updateThreshold, 0.001f, 0.1f, "%.4f")) {
+			Settings::MarkDirty();
+		}
 		RowLabel("Maintenance interval", "How often morphs refresh while the bar is full.");
 		if (SliderFloat("##maintInterval", &Settings::maintInterval, 0.5f, 30.0f, "%.1f s")) {
 			Settings::MarkDirty();
@@ -284,7 +290,8 @@ namespace UI
 		Separator();
 		const float pct = Updater::LastPct();
 		if (pct >= 0.0f) {
-			Text("Current: %.1f%%   Updating every %.2fs", pct * 100.0f, Updater::LastInterval());
+			Text("Current: %.1f%%   Updating every %.2fs   Rebuild %.2f ms",
+			     pct * 100.0f, Updater::LastInterval(), Updater::LastCostMs());
 		} else {
 			Text("Inactive");
 		}
