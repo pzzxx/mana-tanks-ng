@@ -1,13 +1,13 @@
 # Mana Tanks NG (SKSE)
 
 Self-contained SKSE plugin — no ESP, no scripts. It polls the player's chosen
-actor value and drives RaceMenu (skee64) body morphs directly.
+actor value and drives RaceMenu (skee64) body morphs and XP32 bone scaling directly.
 
 ## Requirements (runtime)
 
 - SKSE64 (matching the game version)
 - Address Library for SKSE Plugins
-- RaceMenu (`skee64.dll`) — morphs are applied through its BodyMorph interface
+- RaceMenu (`skee64.dll`) — morphs are applied through its BodyMorph interface and bone scaling through its NiTransform interface
 - SKSE Menu Framework (v3) — provides the settings UI (Mod Control Panel)
 
 ## Build
@@ -30,11 +30,19 @@ by the post-build step (override with `-DMO2_MOD_FOLDER=...`).
 
 - `src/plugin.cpp` — plugin entry, logging, SKSE messaging (menu registration, task kick)
 - `src/Updater.cpp` — self-rescheduling per-frame task; computes AV percentage,
-  applies SKEE morphs; handles enable/disable cleanup
+  applies SKEE morphs and bone transforms; handles enable/disable cleanup
 - `src/Settings.cpp` — `Data/SKSE/Plugins/ManaTanks.json` load/save, defaults
-- `src/UI.cpp` — SKSE Menu Framework pages ("Settings" + editable "Morphs" lists)
+- `src/UI.cpp` — SKSE Menu Framework pages ("Settings" + editable "Morphs"/"Bones" lists)
+- `include/BoneLists.h` — built-in XP32 core-adult bone list used by the Bones page
 - `include/SKEE.h` — vendored skee64 interface declaration (vtable-compatible)
 - `include/SKSEMenuFramework.h` — vendored consumer header (QTR-Modding v3)
+
+## Runtime behavior
+
+Bone scaling has its own Enabled switch on the Settings page. It uses the same
+power source, timing, threshold, and attribute-limit logic as morphs, but does
+not use Body scaling Enabled or Morph Multiplier. Each Bones row value is the
+target scale at a full bar.
 
 ## Version compatibility
 
