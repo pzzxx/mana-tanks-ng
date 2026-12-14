@@ -2,11 +2,14 @@
 
 namespace Settings
 {
-	struct MorphEntry
+	struct ScaleEntry
 	{
 		std::string name;
-		float       size = 1.0f;  // multiplier on the computed morph value
+		float       size = 1.0f;
 	};
+
+	using MorphEntry = ScaleEntry;
+	using BoneEntry  = ScaleEntry;
 
 	struct Snapshot
 	{
@@ -21,6 +24,8 @@ namespace Settings
 		bool                    morphsEnabled = true;
 		float                   morphMultiplier = 1.0f;
 		std::vector<MorphEntry> morphs;
+		bool                    bonesEnabled = true;
+		std::vector<BoneEntry>  bones;
 	};
 
 	extern std::mutex             lock;
@@ -36,7 +41,10 @@ namespace Settings
 	extern float                  morphMultiplier;
 	extern std::vector<MorphEntry> morphs;
 	extern std::vector<MorphEntry> defaultMorphs;
-	extern std::string              morphList;  // selected MorphJsons stem; empty = manual entry
+	extern bool                    bonesEnabled;
+	extern std::vector<BoneEntry>  bones;
+	extern std::vector<BoneEntry>  defaultBones;
+	extern std::string             morphList;  // selected MorphJsons stem; empty = manual entry
 
 	// Call before SKSEPluginLoad finishes (creates the file if absent).
 	void Load();

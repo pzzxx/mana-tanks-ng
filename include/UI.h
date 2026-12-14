@@ -6,4 +6,5 @@ namespace UI
 
 	void __stdcall RenderSettings();
 	void __stdcall RenderMorphs();
+	void __stdcall RenderBones();
 }

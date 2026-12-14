@@ -4,6 +4,7 @@
 #include <cfloat>
 #include <cstring>
 
+#include "BoneLists.h"
 #include "MorphLists.h"
 #include "Settings.h"
 #include "SKSEMenuFramework.h"
@@ -111,18 +112,19 @@ namespace UI
 			return s;
 		}
 
-		// Searchable dropdown for morph names: shows each entry's display
-		// name but yields the internal morph name via outMorph. `preview` is
-		// the text on the closed combo. `usedBy`/`self` mark morphs already
-		// used by other rows as disabled so duplicates can't be picked.
-		// Returns true when the user picked a different entry. Only one combo
-		// popup is open at a time, so the shared static filter buffer is
-		// safe — it resets on appear.
+		// Searchable dropdown for scale-entry names: shows each entry's display
+		// name but yields the internal name via outName. `preview` is the text
+		// on the closed combo. `usedBy`/`self` mark names already used by other
+		// rows as disabled so duplicates can't be picked. Only one combo popup
+		// is open at a time, so the shared static filter buffer is safe - it
+		// resets on appear.
+		template <typename EntriesT, typename RowT>
 		bool MorphCombo(const char* label, const std::string& preview,
-		                const std::vector<MorphLists::Entry>& entries,
-		                const std::string& currentMorph, std::string& outMorph,
-		                const std::vector<Settings::MorphEntry>* usedBy = nullptr,
-		                const Settings::MorphEntry* self = nullptr)
+		                const EntriesT& entries,
+		                const std::string& currentName, std::string& outName,
+		                const std::vector<RowT>* usedBy = nullptr,
+		                const RowT* self = nullptr,
+		                const char* emptyText = "No entries in this list.")
 		{
 			static char filterBuf[BUF_LEN] = {};
 			bool        changed = false;
@@ -131,9 +133,6 @@ namespace UI
 				return false;
 			}
 
-			// Clear before InputTextWithHint consumes the buffer, and focus
-			// the filter box itself (SetKeyboardFocusHere applies to the next
-			// widget submitted).
 			if (IsWindowAppearing()) {
 				filterBuf[0] = '\0';
 				SetKeyboardFocusHere();
@@ -141,9 +140,9 @@ namespace UI
 			InputTextWithHint("##filter", "Search...", filterBuf, BUF_LEN);
 			const std::string filter = Lower(filterBuf);
 
-			const bool currentListed = currentMorph.empty() ||
+			const bool currentListed = currentName.empty() ||
 			    std::any_of(entries.begin(), entries.end(),
-			                [&](const MorphLists::Entry& e) { return e.morph == currentMorph; });
+			                [&](const auto& e) { return e.morph == currentName; });
 			if (!currentListed) {
 				Selectable((preview + " (not in list)##notInList").c_str(), true,
 			           ImGuiMCP::ImGuiSelectableFlags_Disabled);
@@ -158,7 +157,7 @@ namespace UI
 					continue;
 				}
 				++shown;
-				const bool sel = (e.morph == currentMorph);
+				const bool sel = (e.morph == currentName);
 				bool       inUse = false;
 				if (usedBy) {
 					for (const auto& r : *usedBy) {
@@ -168,17 +167,17 @@ namespace UI
 						}
 					}
 				}
-				const std::string itemLabel = e.display + "##" + std::to_string(i);
+				const std::string itemLabel = std::string(e.display) + "##" + std::to_string(i);
 				const auto        flags = inUse ? ImGuiMCP::ImGuiSelectableFlags_Disabled : ImGuiMCP::ImGuiSelectableFlags_None;
 				if (Selectable(itemLabel.c_str(), sel, flags) && !sel) {
-					outMorph = e.morph;
+					outName = e.morph;
 					changed = true;
 					CloseCurrentPopup();
 					break;
 				}
 			}
 			if (entries.empty()) {
-				TextDisabled("No morphs in this list.");
+				TextDisabled("%s", emptyText);
 			} else if (shown == 0) {
 				TextDisabled("No matches.");
 			}
@@ -196,12 +195,16 @@ namespace UI
 		SKSEMenuFramework::SetSection("Mana Tanks NG");
 		SKSEMenuFramework::AddSectionItem("Settings", RenderSettings);
 		SKSEMenuFramework::AddSectionItem("Morphs", RenderMorphs);
+		SKSEMenuFramework::AddSectionItem("Bones", RenderBones);
 	}
 
 	void __stdcall RenderSettings()
 	{
 		Settings::FlushIfDue();
-		std::lock_guard guard(Settings::lock);
+		bool clearAllScaling = false;
+		bool clearAllMorphs = false;
+		bool clearAllBones = false;
+		std::unique_lock guard(Settings::lock);
 
 		if (!Updater::SkeeAvailable()) {
 			TextWrapped("Warning: skee64.dll (RaceMenu) was not detected. Body morphs will not apply until it is loaded.");
@@ -216,11 +219,11 @@ namespace UI
 		}
 
 		const bool wasEnabled = Settings::enabled;
-		if (RowCheckbox("Enabled", "Master switch. Turning this off removes all Mana Tanks NG morphs.",
+		if (RowCheckbox("Enabled", "Master switch. Turning this off removes all Mana Tanks NG morphs and bone scaling.",
 		                &Settings::enabled, "##enabled")) {
 			Settings::MarkDirty();
 			if (wasEnabled && !Settings::enabled) {
-				Updater::ClearAllMorphs();
+				clearAllScaling = true;
 			}
 		}
 
@@ -279,11 +282,7 @@ namespace UI
 		if (RowCheckbox("Enabled", "Turn the morphs on or off.", &Settings::morphsEnabled, "##morphsEnabled")) {
 			Settings::MarkDirty();
 			if (!Settings::morphsEnabled) {
-				std::vector<std::string> names;
-				for (const auto& m : Settings::morphs) {
-					names.push_back(m.name);
-				}
-				Updater::ClearMorphs(std::move(names));
+				clearAllMorphs = true;
 			}
 		}
 		if (!Settings::morphsEnabled) {
@@ -301,6 +300,17 @@ namespace UI
 		}
 
 		Spacing();
+		SeparatorText("Bone scaling");
+
+		if (RowCheckbox("Enabled", "Turn bone scaling on or off independently of body morphs.",
+		                &Settings::bonesEnabled, "##bonesEnabled")) {
+			Settings::MarkDirty();
+			if (!Settings::bonesEnabled) {
+				clearAllBones = true;
+			}
+		}
+
+		Spacing();
 		Separator();
 		const float pct = Updater::LastPct();
 		if (pct >= 0.0f) {
@@ -308,6 +318,18 @@ namespace UI
 			     pct * 100.0f, Updater::LastInterval(), Updater::LastCostMs());
 		} else {
 			Text("Inactive");
+		}
+
+		guard.unlock();
+		if (clearAllScaling) {
+			Updater::ClearAllScaling();
+		} else {
+			if (clearAllMorphs) {
+				Updater::ClearAllMorphs();
+			}
+			if (clearAllBones) {
+				Updater::ClearAllBones();
+			}
 		}
 	}
 
@@ -459,7 +481,7 @@ namespace UI
 				if (inListMode) {
 					// Picking a morph commits it immediately — no + button.
 					std::string picked;
-					if (MorphCombo("##name", "select morph...", *listEntries, "", picked, &morphs, nullptr) &&
+					if (MorphCombo("##name", "select morph...", *listEntries, "", picked, &morphs, static_cast<const Settings::MorphEntry*>(nullptr)) &&
 					    !picked.empty()) {
 						const bool found = std::any_of(listEntries->begin(), listEntries->end(),
 						    [&](const MorphLists::Entry& e) { return e.morph == picked; });
@@ -522,6 +544,119 @@ namespace UI
 
 		if (!removed.empty()) {
 			Updater::ClearMorphs(std::move(removed));
+		}
+	}
+
+
+	void __stdcall RenderBones()
+	{
+		Settings::FlushIfDue();
+
+		std::vector<std::string> removed;
+		{
+			std::lock_guard guard(Settings::lock);
+
+			static float newScale = 1.0f;
+
+			if (!Updater::BoneScalingAvailable()) {
+				TextWrapped("Warning: RaceMenu's NiTransform interface was not detected. Bone scaling will not apply until it is loaded.");
+				Separator();
+			}
+
+			TextWrapped("Bone scaling applied via RaceMenu (NiOverride). Each row's Value is the target "
+			            "scale at a full bar: 1.00 is unchanged, 1.50 is 50%% larger, and 0.75 is 25%% "
+			            "smaller. Values outside 0.01 to 10.0 are clamped only when applied. Missing "
+			            "bones on a particular skeleton are ignored.");
+			Spacing();
+
+			auto&       bones = Settings::bones;
+			std::size_t eraseIdx = std::string::npos;
+
+			constexpr auto tableFlags = ImGuiMCP::ImGuiTableFlags_Borders |
+			                            ImGuiMCP::ImGuiTableFlags_Resizable |
+			                            ImGuiMCP::ImGuiTableFlags_RowBg |
+			                            ImGuiMCP::ImGuiTableFlags_SizingStretchProp;
+			if (BeginTable("##boneRows", 3, tableFlags)) {
+				TableSetupColumn("Bone", ImGuiMCP::ImGuiTableColumnFlags_WidthStretch, 1.0f);
+				TableSetupColumn("Value", ImGuiMCP::ImGuiTableColumnFlags_WidthFixed, 90.0f);
+				TableSetupColumn("##del", ImGuiMCP::ImGuiTableColumnFlags_WidthFixed, 30.0f);
+				TableHeadersRow();
+
+				for (std::size_t b = 0; b < bones.size(); ++b) {
+					auto& entry = bones[b];
+					PushID(static_cast<int>(b));
+					TableNextRow();
+
+					TableNextColumn();
+					SetNextItemWidth(-FLT_MIN);
+					std::string picked;
+					if (MorphCombo("##name", entry.name, BoneLists::Entries, entry.name, picked, &bones, &entry, "No bones in this list.") &&
+					    !picked.empty() && picked != entry.name) {
+						const auto dupe = [&](const Settings::BoneEntry& e) { return e.name == picked; };
+						if (std::find_if(bones.begin(), bones.end(), dupe) == bones.end()) {
+							removed.push_back(entry.name);
+							entry.name = picked;
+							Settings::MarkDirty();
+						}
+					}
+
+					TableNextColumn();
+					SetNextItemWidth(-FLT_MIN);
+					if (InputFloat("##val", &entry.size, 0.0f, 0.0f, "%.2f")) {
+						Settings::MarkDirty();
+					}
+
+					TableNextColumn();
+					if (SmallButton("X")) {
+						eraseIdx = b;
+					}
+					PopID();
+				}
+
+				TableNextRow();
+				PushID("new");
+				TableNextColumn();
+				SetNextItemWidth(-FLT_MIN);
+				std::string picked;
+				if (MorphCombo("##name", "select bone...", BoneLists::Entries, "", picked, &bones, static_cast<const Settings::BoneEntry*>(nullptr), "No bones in this list.") &&
+				    !picked.empty()) {
+					const bool found = std::any_of(BoneLists::Entries.begin(), BoneLists::Entries.end(),
+					    [&](const BoneLists::Entry& e) { return picked == e.morph; });
+					const auto dupe = [&](const Settings::BoneEntry& e) { return e.name == picked; };
+					if (found && std::find_if(bones.begin(), bones.end(), dupe) == bones.end()) {
+						bones.push_back({ picked, newScale });
+						Settings::MarkDirty();
+						newScale = 1.0f;
+					}
+				}
+				TableNextColumn();
+				SetNextItemWidth(-FLT_MIN);
+				InputFloat("##val", &newScale, 0.0f, 0.0f, "%.2f");
+				TableNextColumn();
+				BeginDisabled();
+				SmallButton("+");
+				EndDisabled();
+				PopID();
+				EndTable();
+			}
+
+			if (eraseIdx != std::string::npos && eraseIdx < bones.size()) {
+				removed.push_back(bones[eraseIdx].name);
+				bones.erase(bones.begin() + static_cast<std::ptrdiff_t>(eraseIdx));
+				Settings::MarkDirty();
+			}
+
+			if (Button("Reset to defaults")) {
+				for (const auto& b : bones) {
+					removed.push_back(b.name);
+				}
+				bones = Settings::defaultBones;
+				Settings::MarkDirty();
+			}
+		}
+
+		if (!removed.empty()) {
+			Updater::ClearBones(std::move(removed));
 		}
 	}
 }

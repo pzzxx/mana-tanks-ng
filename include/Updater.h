@@ -14,12 +14,22 @@ namespace Updater
 
 	// Remove every morph this mod owns (key "ManaTanks.Scale"). Safe to call
 	// from any thread — the work is dispatched to the game task queue.
-	void ClearAllMorphs();
+	bool ClearAllMorphs();
 
 	// Remove the given morph names from the player. Any thread.
-	void ClearMorphs(std::vector<std::string> morphs);
+	bool ClearMorphs(std::vector<std::string> morphs);
+
+	// Remove every bone scale this mod owns (key "ManaTanks.BoneScale"). Any thread.
+	bool ClearAllBones();
+
+	// Remove the given bone scale overrides from the player. Any thread.
+	bool ClearBones(std::vector<std::string> bones);
+
+	// Remove both morphs and bone scale overrides owned by this mod. Any thread.
+	bool ClearAllScaling();
 
 	[[nodiscard]] bool  SkeeAvailable();
+	[[nodiscard]] bool  BoneScalingAvailable();
 	[[nodiscard]] float LastPct();
 	[[nodiscard]] float LastInterval();
 	[[nodiscard]] float LastCostMs();
