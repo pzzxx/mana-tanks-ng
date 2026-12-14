@@ -15,6 +15,7 @@ namespace Updater
 		// can go unnoticed. The change threshold that gates redundant applies is
 		// user-configurable (Settings::updateThreshold).
 		constexpr auto kResyncInterval = std::chrono::seconds(5);
+		constexpr auto kEquipResyncDelay = std::chrono::milliseconds(250);
 
 		// skee64's ApplyBodyMorphs deep-copies every skin partition of every
 		// previously-morphed shape, replays all morph deltas per vertex,
@@ -45,6 +46,8 @@ namespace Updater
 		std::atomic<std::int64_t>                      g_lastRunNs{ 0 };
 		std::atomic<std::int64_t>                      g_loadedAtNs{ 0 };
 		std::atomic<std::int64_t>                      g_lastResyncNs{ 0 };
+		std::atomic<std::int64_t>                      g_equipmentResyncAtNs{ 0 };
+		std::atomic<bool>                              g_forcedBoneResync{ false };
 		std::chrono::steady_clock::time_point          g_lastLog{};
 		std::mutex                                     g_acquireMutex;
 		float                                          g_loggedValue = std::numeric_limits<float>::quiet_NaN();
@@ -87,6 +90,31 @@ namespace Updater
 			return std::chrono::duration_cast<std::chrono::nanoseconds>(
 			    std::chrono::steady_clock::now().time_since_epoch()).count();
 		}
+
+		class EquipEventSink final : public RE::BSTEventSink<RE::TESEquipEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(
+			    const RE::TESEquipEvent* event,
+			    RE::BSTEventSource<RE::TESEquipEvent>*) override
+			{
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				if (!event || event->actor.get() != player || !g_gameLoaded.load()) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+
+				// Any armor swap can replace the separate slot-52 genitals armor.
+				if (!RE::TESForm::LookupByID<RE::TESObjectARMO>(event->baseObject)) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+
+				g_equipmentResyncAtNs.store(NowNs() +
+				    std::chrono::duration_cast<std::chrono::nanoseconds>(kEquipResyncDelay).count());
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		EquipEventSink g_equipEventSink;
 
 		SkeeInterfaces CurrentInterfaces()
 		{
@@ -400,11 +428,14 @@ namespace Updater
 
 			const auto now = std::chrono::steady_clock::now();
 			const auto nowNs = NowNs();
-			const bool resync = snap.dynamicMorphing &&
+			const bool periodicResync = snap.dynamicMorphing &&
 			    nowNs - g_lastResyncNs.load() >= std::chrono::duration_cast<std::chrono::nanoseconds>(kResyncInterval).count();
-			if (resync) {
+			if (periodicResync) {
 				g_lastResyncNs.store(nowNs);
 			}
+			const bool forcedBoneResync =
+			    (interfaces.transform || interfaces.transformLegacy) &&
+			    g_forcedBoneResync.exchange(false);
 			const auto loadGen = g_loadGeneration.load();
 
 			auto* morph = interfaces.morph;
@@ -413,7 +444,7 @@ namespace Updater
 				const bool unchanged = snap.dynamicMorphing
 				    ? std::abs(morphValue - g_appliedMorphValue) <= snap.updateThreshold
 				    : morphValue == g_appliedMorphValue;
-				applyMorphs = resync || !g_appliedMorphsValid || g_appliedMorphLoadGen != loadGen ||
+				applyMorphs = periodicResync || !g_appliedMorphsValid || g_appliedMorphLoadGen != loadGen ||
 				    !SameScaleEntries(g_appliedMorphs, snap.morphs) || !unchanged;
 			}
 
@@ -422,7 +453,7 @@ namespace Updater
 				const bool unchanged = snap.dynamicMorphing
 				    ? std::abs(boneProgress - g_appliedBoneProgress) <= snap.updateThreshold
 				    : boneProgress == g_appliedBoneProgress;
-				applyBones = resync || !g_appliedBonesValid || g_appliedBoneLoadGen != loadGen ||
+				applyBones = periodicResync || forcedBoneResync || !g_appliedBonesValid || g_appliedBoneLoadGen != loadGen ||
 				    !SameScaleEntries(g_appliedBones, snap.bones) || !unchanged;
 			}
 
@@ -498,6 +529,9 @@ namespace Updater
 			REL::Relocation<std::uintptr_t> vtbl{ RE::PlayerCharacter::VTABLE[0] };
 			s_playerUpdate = vtbl.write_vfunc(0xAD, &UpdatePlayer);
 			AcquireSkee();
+			if (auto* source = RE::ScriptEventSourceHolder::GetSingleton()) {
+				source->AddEventSink<RE::TESEquipEvent>(&g_equipEventSink);
+			}
 		});
 	}
 
@@ -507,6 +541,8 @@ namespace Updater
 		g_loadedAtNs.store(NowNs());
 		g_lastRunNs.store(0);
 		g_lastResyncNs.store(0);
+		g_equipmentResyncAtNs.store(0);
+		g_forcedBoneResync.store(false);
 		if (a_loaded) {
 			const auto generation = g_loadGeneration.fetch_add(1) + 1;
 			g_cleanupDoneGeneration.store(0);
@@ -559,6 +595,21 @@ namespace Updater
 			}
 		}
 
+		auto equipmentDueNs = g_equipmentResyncAtNs.load();
+		bool equipmentResyncDue = equipmentDueNs != 0 && nowNs >= equipmentDueNs;
+		if (equipmentResyncDue &&
+		    (!g_snap.enabled || !g_snap.bonesEnabled || g_snap.bones.empty())) {
+			if (g_equipmentResyncAtNs.compare_exchange_strong(equipmentDueNs, 0)) {
+				g_forcedBoneResync.store(false);
+				const bool queued = !g_snap.enabled ? ClearAllScaling() : ClearAllBones();
+				if (!queued) {
+					g_equipmentResyncAtNs.store(nowNs +
+					    std::chrono::duration_cast<std::chrono::nanoseconds>(kEquipResyncDelay).count());
+				}
+			}
+			equipmentResyncDue = false;
+		}
+
 		if (!g_snap.enabled) {
 			g_lastPct.store(-1.0f);
 			return;
@@ -592,12 +643,16 @@ namespace Updater
 		g_lastInterval.store(interval);
 		const auto intervalNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
 		    std::chrono::duration<float>(interval)).count();
-		if (nowNs - g_lastRunNs.load() < intervalNs) {
+		if (!equipmentResyncDue && !g_forcedBoneResync.load() &&
+		    nowNs - g_lastRunNs.load() < intervalNs) {
 			return;
 		}
 
 		const bool morphsWanted = g_snap.morphsEnabled && !g_snap.morphs.empty();
 		const bool bonesWanted = g_snap.bonesEnabled && !g_snap.bones.empty();
+		if (!bonesWanted) {
+			g_forcedBoneResync.store(false);
+		}
 		if (!morphsWanted && !bonesWanted) {
 			return;
 		}
@@ -606,6 +661,17 @@ namespace Updater
 		const bool canApplyMorphs = morphsWanted && interfaces.morph != nullptr;
 		const bool canApplyBones = bonesWanted &&
 		    (interfaces.transform != nullptr || interfaces.transformLegacy != nullptr);
+		if (equipmentResyncDue) {
+			if (canApplyBones) {
+				if (g_equipmentResyncAtNs.compare_exchange_strong(equipmentDueNs, 0)) {
+					g_forcedBoneResync.store(true);
+				}
+			} else {
+				const auto nextRetry = g_transformUnsupported.load() ? 0 :
+				    nowNs + std::chrono::duration_cast<std::chrono::nanoseconds>(kEquipResyncDelay).count();
+				g_equipmentResyncAtNs.compare_exchange_strong(equipmentDueNs, nextRetry);
+			}
+		}
 		if (!canApplyMorphs && !canApplyBones) {
 			return;
 		}
